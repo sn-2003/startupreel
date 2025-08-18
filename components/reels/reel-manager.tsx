@@ -137,6 +137,9 @@ export default function ReelManager() {
   const handleDelete = async (reelId: string) => {
     setDeleting(reelId);
     try {
+      // Pause all videos before deletion
+      await apiClient.pauseAllVideos();
+      
       const response = await apiClient.deleteReel(reelId);
       if (response.success) {
         setReels(prev => prev.filter(reel => reel.id !== reelId));
@@ -167,10 +170,13 @@ export default function ReelManager() {
     }
   };
 
-  // Remove featured toggle logic since 'featured' is no longer supported
-
   const handleToggleActive = async (reel: StartupReelWithRelations) => {
     try {
+      // If deactivating, pause any playing videos
+      if (reel.active) {
+        await apiClient.pauseAllVideos();
+      }
+      
       const response = await apiClient.updateReel(reel.id, {
         active: !reel.active,
       });

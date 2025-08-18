@@ -200,6 +200,18 @@ function LandingPage() {
   const scrollInterval = useRef<NodeJS.Timeout>();
   const router = useRouter();
 
+  // Cleanup function to pause any videos when leaving the page
+  useEffect(() => {
+    return () => {
+      // Pause all videos when component unmounts
+      const videos = document.querySelectorAll('video');
+      videos.forEach(video => {
+        video.pause();
+        video.currentTime = 0;
+      });
+    };
+  }, []);
+
   useEffect(() => {
     setIsVisible(true);
 

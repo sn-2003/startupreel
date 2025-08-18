@@ -278,6 +278,7 @@ button:active {
   width: 100%;
   max-width: 540px;
   margin: 0 auto;
+  position: relative;
 }
 
 .instagram-embed-container .instagram-media {
@@ -286,10 +287,23 @@ button:active {
   max-width: 100% !important;
 }
 
+/* Ensure Instagram videos are properly controlled */
+.instagram-embed-container video {
+  width: 100% !important;
+  height: auto !important;
+  object-fit: cover;
+}
+
+/* Prevent multiple videos from playing */
+.instagram-embed-container video:not([data-active="true"]) {
+  pointer-events: none;
+}
+
 /* Reel Feed Optimizations */
 .reel-feed-container {
   scroll-snap-type: y mandatory;
   -webkit-overflow-scrolling: touch;
+  position: relative;
 }
 
 .reel-feed-container::-webkit-scrollbar {
@@ -299,6 +313,7 @@ button:active {
 .reel-item {
   scroll-snap-align: start;
   scroll-snap-stop: always;
+  position: relative;
 }
 
 /* Mobile optimizations for reels */
@@ -311,11 +326,51 @@ button:active {
   .instagram-embed-container .instagram-media {
     min-width: 280px !important;
   }
+  
+  /* Ensure proper video sizing on mobile */
+  .instagram-embed-container video {
+    max-height: 70vh !important;
+    width: 100% !important;
+  }
 }
 
 /* Smooth scrolling for reel navigation */
 @media (prefers-reduced-motion: no-preference) {
   .reel-feed-container {
     scroll-behavior: smooth;
+  }
+}
+
+/* Video control enhancements */
+.instagram-embed-container video {
+  transition: opacity 0.3s ease;
+}
+
+.instagram-embed-container video:not([data-playing="true"]) {
+  opacity: 0.8;
+}
+
+/* Prevent video interference */
+.instagram-embed-container iframe {
+  pointer-events: auto;
+}
+
+/* Enhanced scroll snap for better UX */
+.reel-feed-container {
+  scroll-snap-type: y mandatory;
+  scroll-padding: 0;
+}
+
+.reel-item {
+  scroll-snap-align: start;
+  scroll-snap-stop: always;
+  scroll-margin: 0;
+}
+
+/* Improve touch responsiveness */
+@media (max-width: 768px) {
+  .reel-feed-container {
+    touch-action: pan-y;
+    -webkit-overflow-scrolling: touch;
   }
 }

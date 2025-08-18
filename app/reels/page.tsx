@@ -39,6 +39,18 @@ export default function ReelsPage() {
     }
   };
 
+  // Cleanup function to pause all videos when leaving the page
+  useEffect(() => {
+    return () => {
+      // Pause all videos when component unmounts
+      const videos = document.querySelectorAll('video');
+      videos.forEach(video => {
+        video.pause();
+        video.currentTime = 0;
+      });
+    };
+  }, []);
+
   return (
     <div className="min-h-screen bg-black">
       {/* Header - Fixed at top */}

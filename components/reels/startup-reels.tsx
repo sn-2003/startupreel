@@ -35,15 +35,127 @@ interface ReelsProps {
 
 interface InstagramEmbedProps {
   embedId: string;
+  isActive: boolean;
   onLoad?: () => void;
   onError?: () => void;
+  onPlay?: () => void;
+  onPause?: () => void;
 }
 
-// Instagram Embed Component
-const InstagramEmbed: React.FC<InstagramEmbedProps> = ({ embedId, onLoad, onError }) => {
+// Global video controller to manage playback
+class VideoController {
+  private static instance: VideoController;
+  private currentActiveVideo: HTMLVideoElement | null = null;
+  private currentActiveReelId: string | null = null;
+
+  static getInstance(): VideoController {
+    if (!VideoController.instance) {
+      VideoController.instance = new VideoController();
+    }
+    return VideoController.instance;
+  }
+
+  setActiveVideo(video: HTMLVideoElement | null, reelId: string | null) {
+    // Pause previous video if it exists
+    if (this.currentActiveVideo && this.currentActiveVideo !== video) {
+      this.currentActiveVideo.pause();
+      this.currentActiveVideo.currentTime = 0; // Reset to beginning
+    }
+
+    this.currentActiveVideo = video;
+    this.currentActiveReelId = reelId;
+  }
+
+  pauseAll() {
+    if (this.currentActiveVideo) {
+      this.currentActiveVideo.pause();
+    }
+  }
+
+  getCurrentActiveReelId(): string | null {
+    return this.currentActiveReelId;
+  }
+}
+
+// Instagram Embed Component with video control
+const InstagramEmbed: React.FC<InstagramEmbedProps> = ({ 
+  embedId, 
+  isActive, 
+  onLoad, 
+  onError, 
+  onPlay, 
+  onPause 
+}) => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
+  const [embedLoaded, setEmbedLoaded] = useState(false);
   const embedRef = useRef<HTMLDivElement>(null);
+  const videoController = VideoController.getInstance();
+  const observerRef = useRef<IntersectionObserver | null>(null);
+
+  // Setup intersection observer for this embed
+  useEffect(() => {
+    if (!embedRef.current || !embedLoaded) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => {
+          const video = entry.target.querySelector('video') as HTMLVideoElement;
+          
+          if (entry.isIntersecting && entry.intersectionRatio > 0.5) {
+            // This reel is in view
+            if (video && isActive) {
+              videoController.setActiveVideo(video, embedId);
+              video.play().catch(console.error);
+              onPlay?.();
+            }
+          } else {
+            // This reel is out of view
+            if (video) {
+              video.pause();
+              onPause?.();
+            }
+          }
+        });
+      },
+      {
+        threshold: [0.1, 0.5, 0.9],
+        rootMargin: '-10% 0px -10% 0px'
+      }
+    );
+
+    observer.observe(embedRef.current);
+    observerRef.current = observer;
+
+    return () => {
+      if (observerRef.current) {
+        observerRef.current.disconnect();
+      }
+    };
+  }, [embedLoaded, isActive, embedId, onPlay, onPause]);
+
+  // Handle active state changes
+  useEffect(() => {
+    if (!embedRef.current || !embedLoaded) return;
+
+    const video = embedRef.current.querySelector('video') as HTMLVideoElement;
+    
+    if (isActive && video) {
+      // Only play if this is the active reel and it's in viewport
+      const rect = embedRef.current.getBoundingClientRect();
+      const isInViewport = rect.top < window.innerHeight && rect.bottom > 0;
+      
+      if (isInViewport) {
+        videoController.setActiveVideo(video, embedId);
+        video.play().catch(console.error);
+        onPlay?.();
+      }
+    } else if (video) {
+      // Pause if not active
+      video.pause();
+      onPause?.();
+    }
+  }, [isActive, embedLoaded, embedId, onPlay, onPause]);
 
   useEffect(() => {
     const loadInstagramEmbed = async () => {
@@ -58,6 +170,7 @@ const InstagramEmbed: React.FC<InstagramEmbedProps> = ({ embedId, onLoad, onErro
             if (window.instgrm) {
               window.instgrm.Embeds.process();
               setLoading(false);
+              setEmbedLoaded(true);
               onLoad?.();
             }
           };
@@ -71,6 +184,7 @@ const InstagramEmbed: React.FC<InstagramEmbedProps> = ({ embedId, onLoad, onErro
           // Script already loaded, just process embeds
           window.instgrm.Embeds.process();
           setLoading(false);
+          setEmbedLoaded(true);
           onLoad?.();
         }
       } catch (err) {
@@ -82,6 +196,49 @@ const InstagramEmbed: React.FC<InstagramEmbedProps> = ({ embedId, onLoad, onErro
 
     loadInstagramEmbed();
   }, [embedId, onLoad, onError]);
+
+  // Add video event listeners when embed loads
+  useEffect(() => {
+    if (!embedRef.current || !embedLoaded) return;
+
+    const handleVideoEvents = () => {
+      const video = embedRef.current?.querySelector('video') as HTMLVideoElement;
+      if (!video) return;
+
+      const handlePlay = () => {
+        videoController.setActiveVideo(video, embedId);
+        onPlay?.();
+      };
+
+      const handlePause = () => {
+        onPause?.();
+      };
+
+      const handleEnded = () => {
+        onPause?.();
+      };
+
+      video.addEventListener('play', handlePlay);
+      video.addEventListener('pause', handlePause);
+      video.addEventListener('ended', handleEnded);
+
+      // Set video attributes for better control
+      video.setAttribute('playsinline', 'true');
+      video.setAttribute('webkit-playsinline', 'true');
+      video.muted = false; // Allow sound
+
+      return () => {
+        video.removeEventListener('play', handlePlay);
+        video.removeEventListener('pause', handlePause);
+        video.removeEventListener('ended', handleEnded);
+      };
+    };
+
+    // Wait a bit for Instagram to fully load the video element
+    const timeout = setTimeout(handleVideoEvents, 1000);
+    
+    return () => clearTimeout(timeout);
+  }, [embedLoaded, embedId, onPlay, onPause]);
 
   if (error) {
     return (
@@ -201,50 +358,79 @@ const InstagramEmbed: React.FC<InstagramEmbedProps> = ({ embedId, onLoad, onErro
   );
 };
 
-// Individual Reel Component
+// Individual Reel Component with intersection observer
 interface ReelCardProps {
   reel: StartupReelWithRelations;
   isActive: boolean;
   onView: (id: string) => void;
   onProgress?: (reelId: string, index: number) => void;
+  onBecomeActive?: (reelId: string) => void;
   index?: number;
 }
 
-const ReelCard: React.FC<ReelCardProps> = ({ reel, isActive, onView, onProgress, index }) => {
+const ReelCard: React.FC<ReelCardProps> = ({ 
+  reel, 
+  isActive, 
+  onView, 
+  onProgress, 
+  onBecomeActive,
+  index 
+}) => {
   const [hasViewed, setHasViewed] = useState(false);
+  const [isInViewport, setIsInViewport] = useState(false);
   const cardRef = useRef<HTMLDivElement>(null);
+  const observerRef = useRef<IntersectionObserver | null>(null);
 
+  // Setup intersection observer for viewport detection
   useEffect(() => {
-    if (isActive && !hasViewed) {
-      onView(reel.id);
-      setHasViewed(true);
-      
-      // Update progress if callback provided
-      if (onProgress && typeof index === 'number') {
-        onProgress(reel.id, index);
+    if (!cardRef.current) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => {
+          const inViewport = entry.isIntersecting && entry.intersectionRatio > 0.7;
+          setIsInViewport(inViewport);
+          
+          if (inViewport && !hasViewed) {
+            onView(reel.id);
+            setHasViewed(true);
+            
+            // Update progress if callback provided
+            if (onProgress && typeof index === 'number') {
+              onProgress(reel.id, index);
+            }
+          }
+
+          // Notify parent when this reel becomes the active one in viewport
+          if (inViewport && onBecomeActive) {
+            onBecomeActive(reel.id);
+          }
+        });
+      },
+      {
+        threshold: [0.1, 0.5, 0.7, 0.9],
+        rootMargin: '-10% 0px -10% 0px'
       }
-    }
-  }, [isActive, hasViewed, reel.id, onView, onProgress, index]);
+    );
+
+    observer.observe(cardRef.current);
+    observerRef.current = observer;
+
+    return () => {
+      if (observerRef.current) {
+        observerRef.current.disconnect();
+      }
+    };
+  }, [reel.id, hasViewed, onView, onProgress, onBecomeActive, index]);
 
   const handleOpenInInstagram = () => {
     window.open(reel.instagramUrl, '_blank', 'noopener,noreferrer');
   };
 
-  const getStageColor = (stage: string) => {
-    const colors = {
-      'IDEA': 'bg-gray-100 text-gray-800',
-      'MVP': 'bg-blue-100 text-blue-800',
-      'EARLY': 'bg-green-100 text-green-800',
-      'GROWTH': 'bg-purple-100 text-purple-800',
-      'SCALE': 'bg-orange-100 text-orange-800',
-    };
-    return colors[stage as keyof typeof colors] || 'bg-gray-100 text-gray-800';
-  };
-
   return (
     <div
       ref={cardRef}
-      className="w-full max-w-md mx-auto snap-start snap-always px-2 md:px-0"
+      className="w-full max-w-md mx-auto snap-start snap-always px-2 md:px-0 reel-item"
       style={{ scrollSnapAlign: 'start' }}
     >
       <Card className="border-0 shadow-lg bg-white overflow-hidden">
@@ -258,11 +444,18 @@ const ReelCard: React.FC<ReelCardProps> = ({ reel, isActive, onView, onProgress,
           <div className="relative">
             <InstagramEmbed 
               embedId={reel.embedId}
+              isActive={isActive && isInViewport}
               onLoad={() => {
                 // Embed loaded successfully
               }}
               onError={() => {
                 toast.error('Failed to load Instagram content');
+              }}
+              onPlay={() => {
+                // Video started playing
+              }}
+              onPause={() => {
+                // Video paused
               }}
             />
           </div>
@@ -344,6 +537,7 @@ export default function Reels({
   const [loadingMore, setLoadingMore] = useState(false);
   const [page, setPage] = useState(1);
   const [currentIndex, setCurrentIndex] = useState(0);
+  const [activeReelId, setActiveReelId] = useState<string | null>(null);
   const [feedPosition, setFeedPosition] = useState<{
     totalReels: number;
     currentPosition: number;
@@ -359,7 +553,7 @@ export default function Reels({
   });
   const containerRef = useRef<HTMLDivElement>(null);
   const scrollTimeoutRef = useRef<NodeJS.Timeout>();
-  const preventScrollRef = useRef(false);
+  const videoController = VideoController.getInstance();
 
   // Load reels if not provided as props
   useEffect(() => {
@@ -367,6 +561,20 @@ export default function Reels({
       loadReels();
     }
   }, [featured, initialReels, user, usePersonalizedFeed]);
+
+  // Set initial active reel
+  useEffect(() => {
+    if (reels.length > 0 && !activeReelId) {
+      setActiveReelId(reels[0].id);
+    }
+  }, [reels, activeReelId]);
+
+  // Pause all videos when component unmounts
+  useEffect(() => {
+    return () => {
+      videoController.pauseAll();
+    };
+  }, []);
 
   const loadReels = useCallback(async (sync = true) => {
     try {
@@ -382,6 +590,11 @@ export default function Reels({
           setCurrentIndex(response.data.currentIndex || 0);
           setHasMore(response.data.hasMore);
           setPage(2);
+          
+          // Set active reel
+          if (response.data.reels && response.data.reels.length > 0) {
+            setActiveReelId(response.data.reels[0].id);
+          }
         }
       } else {
         // Load regular feed
@@ -390,6 +603,11 @@ export default function Reels({
           setReels(response.data);
           setPage(2);
           setHasMore(response.data.length > 0);
+          
+          // Set active reel
+          if (response.data.length > 0) {
+            setActiveReelId(response.data[0].id);
+          }
         }
       }
       
@@ -482,6 +700,19 @@ export default function Reels({
     }
   }, [usePersonalizedFeed, user]);
 
+  // Handle when a reel becomes active in viewport
+  const handleReelBecomeActive = useCallback((reelId: string) => {
+    if (activeReelId !== reelId) {
+      setActiveReelId(reelId);
+      
+      // Update current index based on reel ID
+      const newIndex = reels.findIndex(reel => reel.id === reelId);
+      if (newIndex !== -1 && newIndex !== currentIndex) {
+        setCurrentIndex(newIndex);
+      }
+    }
+  }, [activeReelId, reels, currentIndex]);
+
   // Reset feed function
   const handleResetFeed = useCallback(async (sync = false) => {
     if (!usePersonalizedFeed || !user) return;
@@ -498,7 +729,7 @@ export default function Reels({
     }
   }, [usePersonalizedFeed, user, loadReels]);
 
-  // Handle scroll events
+  // Handle scroll events with improved debouncing
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
@@ -522,6 +753,7 @@ export default function Reels({
         
         if (newIndex !== currentIndex && newIndex >= 0 && newIndex < reels.length) {
           setCurrentIndex(newIndex);
+          setActiveReelId(reels[newIndex]?.id || null);
         }
 
         // Load more reels when approaching the end
@@ -539,12 +771,15 @@ export default function Reels({
         clearTimeout(scrollTimeoutRef.current);
       }
     };
-  }, [currentIndex, reels.length]);
+  }, [currentIndex, reels.length, hasMore, loadingMore, loadMoreReels]);
 
   // Navigation functions
   const scrollToReel = (index: number) => {
     const container = containerRef.current;
     if (!container || index < 0 || index >= reels.length) return;
+
+    // Pause all videos before scrolling
+    videoController.pauseAll();
 
     const targetScrollTop = index * container.clientHeight;
 
@@ -556,6 +791,7 @@ export default function Reels({
     });
 
     setCurrentIndex(index);
+    setActiveReelId(reels[index]?.id || null);
   };
 
   const goToPrevious = () => {
@@ -577,6 +813,9 @@ export default function Reels({
       type: 'START_TOUCH',
       payload: { y: touch.clientY, time: Date.now() }
     });
+
+    // Pause all videos during touch interaction
+    videoController.pauseAll();
 
     // Disable scroll during touch
     const container = containerRef.current;
@@ -659,14 +898,36 @@ export default function Reels({
       } else if (event.key === 'ArrowDown') {
         event.preventDefault();
         goToNext();
+      } else if (event.key === ' ') {
+        // Spacebar to pause/play current video
+        event.preventDefault();
+        const currentVideo = document.querySelector(`[data-reel-id="${activeReelId}"] video`) as HTMLVideoElement;
+        if (currentVideo) {
+          if (currentVideo.paused) {
+            currentVideo.play().catch(console.error);
+          } else {
+            currentVideo.pause();
+          }
+        }
       }
     };
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [currentIndex, reels.length]);
+  }, [currentIndex, reels.length, activeReelId]);
 
+  // Handle page visibility changes
+  useEffect(() => {
+    const handleVisibilityChange = () => {
+      if (document.hidden) {
+        // Page is hidden, pause all videos
+        videoController.pauseAll();
+      }
+    };
 
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => document.removeEventListener('visibilitychange', handleVisibilityChange);
+  }, []);
 
   if (loading) {
     return (
@@ -692,7 +953,7 @@ export default function Reels({
   }
 
   return (
-    <div className={`relative ${className}`}>
+    <div className={`relative reel-feed-container ${className}`}>
       {/* Main Feed Container */}
       <div
         ref={containerRef}
@@ -700,9 +961,8 @@ export default function Reels({
         style={{
           scrollSnapType: 'y mandatory',
           WebkitOverflowScrolling: 'touch',
-          touchAction: 'none',
+          touchAction: 'pan-y',
           scrollBehavior: 'smooth',
-          transition: 'scroll 0.3s cubic-bezier(0.25, 0.46, 0.45, 0.94)',
         }}
         onTouchStart={handleTouchStart}
         onTouchMove={handleTouchMove}
@@ -711,6 +971,7 @@ export default function Reels({
         {reels.map((reel, index) => (
           <div
             key={`${reel.id}-${index}`}
+            data-reel-id={reel.id}
             className={`h-screen flex items-center justify-center p-2 md:p-4 snap-start snap-always transition-transform duration-200 ${
               touchState.isDragging && index === currentIndex
                 ? 'scale-[0.98]'
@@ -720,9 +981,10 @@ export default function Reels({
           >
             <ReelCard
               reel={reel}
-              isActive={index === currentIndex}
+              isActive={activeReelId === reel.id}
               onView={handleView}
               onProgress={usePersonalizedFeed ? handleProgress : undefined}
+              onBecomeActive={handleReelBecomeActive}
               index={index}
             />
           </div>
@@ -771,9 +1033,9 @@ export default function Reels({
       {reels.length > 1 && (
         <div className="hidden md:block fixed left-4 top-1/2 transform -translate-y-1/2 z-20">
           <div className="flex flex-col space-y-1">
-            {reels.map((_, index) => (
+            {reels.map((reel, index) => (
               <button
-                key={index}
+                key={reel.id}
                 onClick={() => scrollToReel(index)}
                 className={`w-1 h-8 rounded-full transition-all duration-300 ${
                   index === currentIndex
@@ -802,6 +1064,7 @@ export default function Reels({
         </div>
       </div>
 
+      {/* Loading More Indicator */}
       {loadingMore && (
         <div className="fixed bottom-16 left-1/2 transform -translate-x-1/2 z-30">
           <div className="bg-black/70 text-white px-4 py-2 rounded-full flex items-center space-x-2">
@@ -825,6 +1088,14 @@ export default function Reels({
           </Button>
         </div>
       )}
+
+      {/* Video Control Instructions */}
+      <div className="fixed top-4 left-4 z-20 bg-black/70 text-white px-3 py-2 rounded-lg text-xs">
+        <div className="space-y-1">
+          <div>↑↓ Arrow keys to navigate</div>
+          <div>Space to play/pause</div>
+        </div>
+      </div>
     </div>
   );
 }

@@ -603,6 +603,38 @@ class ApiClient {
     });
   }
 
+  // Video control for reels
+  async pauseAllVideos(): Promise<void> {
+    // Client-side only - pause all video elements
+    if (typeof window !== 'undefined') {
+      const videos = document.querySelectorAll('video');
+      videos.forEach(video => {
+        video.pause();
+        video.removeAttribute('data-playing');
+        video.removeAttribute('data-active');
+      });
+    }
+  }
+
+  async setActiveVideo(videoElement: HTMLVideoElement, reelId: string): Promise<void> {
+    // Client-side only - manage video playback
+    if (typeof window !== 'undefined') {
+      // Pause all other videos first
+      const allVideos = document.querySelectorAll('video');
+      allVideos.forEach(video => {
+        if (video !== videoElement) {
+          video.pause();
+          video.removeAttribute('data-playing');
+          video.removeAttribute('data-active');
+        }
+      });
+
+      // Set the active video
+      videoElement.setAttribute('data-active', 'true');
+      videoElement.setAttribute('data-playing', 'true');
+    }
+  }
+
   // Personalized Reel Feed
   async getUserReelFeed(
     sync = false,
